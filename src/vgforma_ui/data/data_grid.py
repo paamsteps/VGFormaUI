@@ -1,8 +1,10 @@
 """DataGrid: sortable, resizable, editable table view with Ctrl+C copy support."""
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
@@ -13,6 +15,38 @@ from vgforma_ui.components._base import check_choice, mark_scrollbars, set_props
 from vgforma_ui.theme.tokens import ThemeSnapshot
 
 _ROOT = QModelIndex()
+_SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+
+
+def _sort_key(value: Any) -> tuple[int, float, str]:
+    """Return a total-order sort key preserving numeric order and case-insensitive text order.
+
+    Ordering groups:
+      0: finite numeric values (int, float, Decimal — excluding bool and NaN)
+      1: non-empty text / other values (case-insensitive)
+      2: empty / None / NaN values
+    """
+    if value is None or value == "":
+        return (2, 0.0, "")
+    if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
+        num = float(value)
+        if math.isnan(num):
+            return (2, 0.0, "")
+        return (0, num, "")
+    text = str(value)
+    if not text:
+        return (2, 0.0, "")
+    return (1, 0.0, text.casefold())
+
+
+class _DataGridSortProxy(QSortFilterProxyModel):
+    def lessThan(self, source_left: QModelIndex, source_right: QModelIndex) -> bool:
+        model = self.sourceModel()
+        if model is None:
+            return super().lessThan(source_left, source_right)
+        left = model.data(source_left, _SORT_ROLE)
+        right = model.data(source_right, _SORT_ROLE)
+        return _sort_key(left) < _sort_key(right)
 
 
 @dataclass(frozen=True)
@@ -68,7 +102,9 @@ class _TableModel(QAbstractTableModel):
         if not index.isValid():
             return None
         col = self._columns[index.column()]
-        value = self._rows[index.row()].get(col.key, "")
+        value = self._rows[index.row()].get(col.key, None)
+        if role == _SORT_ROLE:
+            return value
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return "" if value is None else str(value)
         if role == Qt.ItemDataRole.TextAlignmentRole:
@@ -87,7 +123,7 @@ class _TableModel(QAbstractTableModel):
         if not col.editable:
             return False
         self._rows[index.row()][col.key] = value
-        self.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole])
+        self.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole, _SORT_ROLE])
         if self.edited_callback is not None:
             self.edited_callback(index.row(), col.key, value)
         return True
@@ -116,7 +152,7 @@ class DataGrid(QTableView):
         mark_scrollbars(self)
         self._source = _TableModel(self)
         self._source.edited_callback = lambda r, k, v: self.cell_edited.emit(r, k, v)
-        self._proxy = QSortFilterProxyModel(self)
+        self._proxy = _DataGridSortProxy(self)
         self._proxy.setSourceModel(self._source)
         self._proxy.setSortCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.setModel(self._proxy)
