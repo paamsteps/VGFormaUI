@@ -80,3 +80,65 @@ def test_shared_selected_and_loading_states(qapp, qtbot):
     assert overlay.is_loading()
     overlay.set_loading(False)
     assert not overlay.is_loading()
+
+
+def test_number_box_read_only_blocks_user_edits_and_survives_theme_change(qapp, qtbot):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    tm = ThemeManager.install(qapp)
+    box = NumberBox(value=20, minimum=0, maximum=100, step=1)
+    qtbot.addWidget(box)
+    box.show()
+    box.text_input().setFocus()
+
+    changes: list[float] = []
+    box.value_changed.connect(changes.append)
+
+    box.set_read_only(True)
+    assert not box._up.isEnabled()
+    assert not box._down.isEnabled()
+
+    for key in (
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+    ):
+        qtbot.keyClick(box.text_input(), key)
+    assert box.value() == 20.0
+    assert changes == []
+
+    wheel_up = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(0, 0),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    qapp.sendEvent(box.text_input(), wheel_up)
+    assert box.value() == 20.0
+    assert changes == []
+
+    # Read-only state survives theme changes
+    tm.set_mode("dark")
+    assert box.is_read_only()
+    assert not box._up.isEnabled()
+    assert not box._down.isEnabled()
+
+    # Programmatic setter remains usable
+    box.set_value(35)
+    assert box.value() == 35.0
+    assert not box._up.isEnabled()
+    assert not box._down.isEnabled()
+
+    # Normal user edits work again when read-only is disabled
+    box.set_read_only(False)
+    assert box._up.isEnabled()
+    assert box._down.isEnabled()
+    qtbot.keyClick(box.text_input(), Qt.Key.Key_Up)
+    assert box.value() == 36.0
+    assert changes == [36.0]

@@ -166,6 +166,9 @@ class NumberBox(QWidget):
             self.value_changed.emit(self._value)
 
     def _commit_text(self) -> None:
+        if self.is_read_only():
+            self._refresh_text()
+            return
         parsed = self._parse(self._input.text())
         if parsed is None:
             self._refresh_text()
@@ -174,6 +177,8 @@ class NumberBox(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._input:
+            if self.is_read_only():
+                return super().eventFilter(watched, event)
             if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
                 if event.key() == Qt.Key.Key_Up:
                     self.step_up()
@@ -198,5 +203,6 @@ class NumberBox(QWidget):
         return super().eventFilter(watched, event)
 
     def _apply_theme(self, t: ThemeSnapshot) -> None:
-        self._down.setEnabled(self.isEnabled() and self._value > self._minimum)
-        self._up.setEnabled(self.isEnabled() and self._value < self._maximum)
+        active = self.isEnabled() and not self._input.isReadOnly()
+        self._down.setEnabled(active and self._value > self._minimum)
+        self._up.setEnabled(active and self._value < self._maximum)
